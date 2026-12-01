@@ -1,0 +1,6 @@
+{
+  "name": "แผนที่โรงเรียนศรัทธาสมุทร 3 มิติ",
+  "description": "เว็บแอปพลิเคชันแผนที่โรงเรียนศรัทธาสมุทร 3 มิติแบบโต้ตอบได้ สไตล์ Low-Poly สีสันสดใส พร้อมระบบกลางวัน-กลางคืน",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
