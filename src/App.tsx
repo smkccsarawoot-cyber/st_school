@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -9,11 +10,16 @@ import {
   MapPin,
   Moon,
   RotateCcw,
+  Sparkles,
   Sun,
   Sunrise,
   Sunset,
+  Trees,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import { CampusAudioEngine } from './audio/campusAudio';
 import {
   CAMPUS_LOCATIONS,
   CAMPUS_ZONES,
@@ -41,6 +47,7 @@ function getTimePhase(hour: number): { label: string; isNight: boolean; kind: 'd
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<CampusSceneController | null>(null);
+  const audioRef = useRef<CampusAudioEngine | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeZoneFilter, setActiveZoneFilter] = useState<CampusZoneId | 'all'>('all');
@@ -48,6 +55,13 @@ export default function App() {
   const [labelsVisible, setLabelsVisible] = useState(true);
   const [timeHour, setTimeHour] = useState(10.5);
   const [webglError, setWebglError] = useState<string | null>(null);
+
+  // Sound state
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundVolume, setSoundVolume] = useState(0.6);
+  const [ambienceEnabled, setAmbienceEnabled] = useState(true);
+  const [sfxEnabled, setSfxEnabled] = useState(true);
+  const [audioUnlocked, setAudioUnlocked] = useState(false);
 
   const selectedLocation = useMemo<CampusLocation | null>(
     () => CAMPUS_LOCATIONS.find((l) => l.id === selectedId) ?? null,
@@ -62,6 +76,18 @@ export default function App() {
   }, [activeZoneFilter]);
 
   useEffect(() => {
+    const audio = new CampusAudioEngine();
+    audioRef.current = audio;
+
+    const unlockOnFirstGesture = () => {
+      audio.unlock();
+      setAudioUnlocked(true);
+      window.removeEventListener('pointerdown', unlockOnFirstGesture);
+      window.removeEventListener('keydown', unlockOnFirstGesture);
+    };
+    window.addEventListener('pointerdown', unlockOnFirstGesture, { once: true });
+    window.addEventListener('keydown', unlockOnFirstGesture, { once: true });
+
     const container = mountRef.current;
     if (!container) return;
 
@@ -69,6 +95,9 @@ export default function App() {
       container,
       onSelectLocation: (locId) => {
         setSelectedId(locId);
+        if (locId) {
+          audioRef.current?.playFocusChime();
+        }
       },
       onWebglError: (msg) => {
         setWebglError(msg);
@@ -77,30 +106,83 @@ export default function App() {
     sceneRef.current = controller;
 
     return () => {
+      window.removeEventListener('pointerdown', unlockOnFirstGesture);
+      window.removeEventListener('keydown', unlockOnFirstGesture);
       controller.dispose();
       sceneRef.current = null;
+      audio.dispose();
+      audioRef.current = null;
     };
   }, []);
 
   useEffect(() => {
     sceneRef.current?.setTimeOfDay(timeHour);
+    audioRef.current?.setTimeOfDay(timeHour);
   }, [timeHour]);
 
   useEffect(() => {
     sceneRef.current?.setLabelsVisible(labelsVisible);
   }, [labelsVisible]);
 
+  useEffect(() => {
+    audioRef.current?.updateSettings({
+      enabled: soundEnabled,
+      volume: soundVolume,
+      ambienceEnabled,
+      sfxEnabled,
+    });
+  }, [soundEnabled, soundVolume, ambienceEnabled, sfxEnabled]);
+
   const handleSelectBuilding = (locId: string) => {
+    audioRef.current?.unlock();
+    setAudioUnlocked(true);
     setSelectedId(locId);
     sceneRef.current?.focusLocation(locId);
+    audioRef.current?.playFocusChime();
   };
 
   const handleResetOverview = () => {
+    audioRef.current?.unlock();
+    setAudioUnlocked(true);
     setSelectedId(null);
     sceneRef.current?.resetOverview();
+    audioRef.current?.playOverviewChime();
+  };
+
+  const handleTimePreset = (hour: number) => {
+    audioRef.current?.unlock();
+    setAudioUnlocked(true);
+    setTimeHour(hour);
+    audioRef.current?.playUiTick(hour >= 19 || hour <= 5 ? 540 : 780);
+  };
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    if (next) {
+      audioRef.current?.unlock();
+      setAudioUnlocked(true);
+      audioRef.current?.updateSettings({ enabled: true });
+      audioRef.current?.playUiTick(820);
+    }
+  };
+
+  const handlePlaySchoolBell = () => {
+    audioRef.current?.unlock();
+    setAudioUnlocked(true);
+    if (!soundEnabled) {
+      setSoundEnabled(true);
+      audioRef.current?.updateSettings({ enabled: true, sfxEnabled: true });
+    }
+    if (!sfxEnabled) {
+      setSfxEnabled(true);
+      audioRef.current?.updateSettings({ sfxEnabled: true });
+    }
+    audioRef.current?.playSchoolBell();
   };
 
   const handleDownloadSingleHtml = () => {
+    audioRef.current?.playUiTick(740);
     const html = buildStandaloneHtmlContent();
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -119,6 +201,7 @@ export default function App() {
 
   const mutedTextClass = phase.isNight ? 'text-slate-400' : 'text-slate-500';
   const btnHoverClass = phase.isNight ? 'hover:bg-slate-800' : 'hover:bg-slate-100';
+  const borderHairline = phase.isNight ? 'border-slate-700' : 'border-slate-200';
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-sky-200">
@@ -189,9 +272,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleResetOverview}
-            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-              phase.isNight ? 'border-slate-700' : 'border-slate-200'
-            } ${btnHoverClass}`}
+            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${borderHairline} ${btnHoverClass}`}
             title="กลับสู่มุมมองภาพรวม"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -200,10 +281,11 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setLabelsVisible((v) => !v)}
-            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-              phase.isNight ? 'border-slate-700' : 'border-slate-200'
-            } ${btnHoverClass}`}
+            onClick={() => {
+              audioRef.current?.playUiTick(680);
+              setLabelsVisible((v) => !v);
+            }}
+            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${borderHairline} ${btnHoverClass}`}
             title={labelsVisible ? 'ซ่อนป้ายชื่ออาคาร' : 'แสดงป้ายชื่ออาคาร'}
           >
             {labelsVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -239,7 +321,10 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={() => setMenuOpen(false)}
+                onClick={() => {
+                  audioRef.current?.playUiTick(620);
+                  setMenuOpen(false);
+                }}
                 className={`rounded-lg p-1 transition-colors ${btnHoverClass}`}
                 aria-label="พับเมนูอาคาร"
               >
@@ -265,7 +350,10 @@ export default function App() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setActiveZoneFilter(tab.id as CampusZoneId | 'all')}
+                    onClick={() => {
+                      audioRef.current?.playUiTick(760);
+                      setActiveZoneFilter(tab.id as CampusZoneId | 'all');
+                    }}
                     className={`rounded-lg py-1 text-[11px] font-semibold transition-colors ${
                       active
                         ? 'bg-blue-600 text-white'
@@ -320,7 +408,10 @@ export default function App() {
         ) : (
           <button
             type="button"
-            onClick={() => setMenuOpen(true)}
+            onClick={() => {
+              audioRef.current?.playUiTick(700);
+              setMenuOpen(true);
+            }}
             className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${surfaceClass}`}
           >
             <MapPin className="h-4 w-4 text-blue-600" />
@@ -330,63 +421,171 @@ export default function App() {
         )}
       </aside>
 
-      {/* Right Control Bar: Day / Night Time Slider */}
-      <aside
-        className={`fixed top-4 right-4 z-30 w-60 rounded-2xl border p-3.5 transition-colors duration-200 ${surfaceClass}`}
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            {phase.kind === 'dawn' && <Sunrise className="h-4 w-4 text-amber-500" />}
-            {phase.kind === 'day' && <Sun className="h-4 w-4 text-amber-500" />}
-            {phase.kind === 'dusk' && <Sunset className="h-4 w-4 text-rose-500" />}
-            {phase.kind === 'night' && <Moon className="h-4 w-4 text-indigo-400" />}
-            <span className="text-xs font-bold">เวลา กลางวัน / กลางคืน</span>
+      {/* Right Column: Day/Night Time Control + Sound Control Panel */}
+      <div className="fixed top-4 right-4 z-30 flex w-60 flex-col gap-3">
+        {/* Day / Night Time Control Bar */}
+        <aside className={`rounded-2xl border p-3.5 transition-colors duration-200 ${surfaceClass}`}>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              {phase.kind === 'dawn' && <Sunrise className="h-4 w-4 text-amber-500" />}
+              {phase.kind === 'day' && <Sun className="h-4 w-4 text-amber-500" />}
+              {phase.kind === 'dusk' && <Sunset className="h-4 w-4 text-rose-500" />}
+              {phase.kind === 'night' && <Moon className="h-4 w-4 text-indigo-400" />}
+              <span className="text-xs font-bold">เวลา กลางวัน / กลางคืน</span>
+            </div>
+            <span className="text-xs font-bold tabular-nums text-blue-600 dark:text-blue-400">
+              {formatThaiTime(timeHour)}
+            </span>
           </div>
-          <span className="text-xs font-bold tabular-nums text-blue-600 dark:text-blue-400">
-            {formatThaiTime(timeHour)}
-          </span>
-        </div>
 
-        <p className={`mt-1 text-[11px] ${mutedTextClass}`}>{phase.label}</p>
+          <p className={`mt-1 text-[11px] ${mutedTextClass}`}>{phase.label}</p>
 
-        <div className="my-2.5">
-          <input
-            type="range"
-            min={0}
-            max={24}
-            step={0.25}
-            value={timeHour}
-            onChange={(e) => setTimeHour(parseFloat(e.target.value))}
-            aria-label="ปรับเวลา กลางวัน หรือ กลางคืน"
-            className="time-slider w-full"
-          />
-        </div>
+          <div className="my-2.5">
+            <input
+              type="range"
+              min={0}
+              max={24}
+              step={0.25}
+              value={timeHour}
+              onChange={(e) => setTimeHour(parseFloat(e.target.value))}
+              aria-label="ปรับเวลา กลางวัน หรือ กลางคืน"
+              className="time-slider w-full"
+            />
+          </div>
 
-        <div className="grid grid-cols-4 gap-1.5">
-          {[
-            { label: 'เช้า', hour: 7 },
-            { label: 'กลางวัน', hour: 12 },
-            { label: 'เย็น', hour: 17.75 },
-            { label: 'กลางคืน', hour: 21 },
-          ].map((preset) => {
-            const isClose = Math.abs(timeHour - preset.hour) < 0.6;
-            return (
-              <button
-                key={preset.label}
-                type="button"
-                onClick={() => setTimeHour(preset.hour)}
-                className={`rounded-lg border py-1 text-[11px] font-semibold transition-colors ${
-                  isClose
-                    ? 'border-blue-600 bg-blue-600 text-white'
-                    : `${phase.isNight ? 'border-slate-700' : 'border-slate-200'} ${btnHoverClass}`
-                }`}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-        </div>
-      </aside>
+          <div className="grid grid-cols-4 gap-1.5">
+            {[
+              { label: 'เช้า', hour: 7 },
+              { label: 'กลางวัน', hour: 12 },
+              { label: 'เย็น', hour: 17.75 },
+              { label: 'กลางคืน', hour: 21 },
+            ].map((preset) => {
+              const isClose = Math.abs(timeHour - preset.hour) < 0.6;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => handleTimePreset(preset.hour)}
+                  className={`rounded-lg border py-1 text-[11px] font-semibold transition-colors ${
+                    isClose
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : `${borderHairline} ${btnHoverClass}`
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Sound Control Panel */}
+        <aside className={`rounded-2xl border p-3.5 transition-colors duration-200 ${surfaceClass}`}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              {soundEnabled ? (
+                <Volume2 className="h-4 w-4 text-blue-600" />
+              ) : (
+                <VolumeX className="h-4 w-4 text-slate-400" />
+              )}
+              <span className="text-xs font-bold">เสียงประกอบ</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                soundEnabled
+                  ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+                  : `${borderHairline} ${mutedTextClass} ${btnHoverClass}`
+              }`}
+            >
+              {soundEnabled ? 'เปิดอยู่' : 'ปิดเสียง'}
+            </button>
+          </div>
+
+          <div className="mt-2.5 flex items-center gap-2.5">
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={soundEnabled ? soundVolume : 0}
+              onChange={(e) => {
+                const v = parseFloat(e.target.value);
+                audioRef.current?.unlock();
+                setAudioUnlocked(true);
+                setSoundVolume(v);
+                setSoundEnabled(v > 0);
+              }}
+              aria-label="ปรับระดับเสียง"
+              className="volume-slider flex-1"
+            />
+            <span className="w-9 text-right text-[11px] font-semibold tabular-nums">
+              {soundEnabled ? `${Math.round(soundVolume * 100)}%` : '0%'}
+            </span>
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                audioRef.current?.unlock();
+                setAudioUnlocked(true);
+                const next = !ambienceEnabled;
+                setAmbienceEnabled(next);
+                audioRef.current?.playUiTick(next ? 760 : 520);
+              }}
+              className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                soundEnabled && ambienceEnabled
+                  ? phase.isNight
+                    ? 'border-blue-500/50 bg-blue-500/20 text-blue-300'
+                    : 'border-blue-200 bg-blue-50 text-blue-700'
+                  : `${borderHairline} ${mutedTextClass} ${btnHoverClass}`
+              }`}
+            >
+              <Trees className="h-3 w-3 shrink-0" />
+              <span>บรรยากาศ</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                audioRef.current?.unlock();
+                setAudioUnlocked(true);
+                const next = !sfxEnabled;
+                setSfxEnabled(next);
+                if (next) audioRef.current?.playUiTick(820);
+              }}
+              className={`flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                soundEnabled && sfxEnabled
+                  ? phase.isNight
+                    ? 'border-blue-500/50 bg-blue-500/20 text-blue-300'
+                    : 'border-blue-200 bg-blue-50 text-blue-700'
+                  : `${borderHairline} ${mutedTextClass} ${btnHoverClass}`
+              }`}
+            >
+              <Sparkles className="h-3 w-3 shrink-0" />
+              <span>เอฟเฟกต์</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handlePlaySchoolBell}
+            className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border py-1.5 text-[11px] font-semibold transition-colors ${borderHairline} ${btnHoverClass}`}
+          >
+            <Bell className="h-3.5 w-3.5 text-amber-500" />
+            <span>ฟังเสียงออดโรงเรียน</span>
+          </button>
+
+          {!audioUnlocked && soundEnabled && (
+            <p className={`mt-1.5 text-center text-[10px] ${mutedTextClass}`}>
+              คลิกที่ใดก็ได้บนแผนที่เพื่อเริ่มเสียงบรรยากาศ
+            </p>
+          )}
+        </aside>
+      </div>
 
       {/* Bottom Selected Building Info Card OR Subtle Navigation Hint */}
       {selectedLocation ? (
@@ -407,7 +606,10 @@ export default function App() {
             </div>
             <button
               type="button"
-              onClick={() => setSelectedId(null)}
+              onClick={() => {
+                audioRef.current?.playUiTick(580);
+                setSelectedId(null);
+              }}
               className={`shrink-0 rounded-lg p-1.5 transition-colors ${btnHoverClass}`}
               aria-label="ปิดรายละเอียด"
             >

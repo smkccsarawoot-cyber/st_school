@@ -47,6 +47,7 @@ export function buildStandaloneHtmlContent(): string {
     #top-bar { top: 14px; left: 14px; padding: 10px 16px; display: flex; align-items: center; gap: 14px; }
     #left-menu { top: 76px; left: 14px; width: 256px; max-height: calc(100vh - 100px); overflow-y: auto; padding: 12px; }
     #right-time { top: 14px; right: 14px; width: 240px; padding: 12px 14px; }
+    #right-sound { top: 158px; right: 14px; width: 240px; padding: 12px 14px; }
     #info-card { bottom: 18px; left: 50%; transform: translateX(-50%); max-width: 460px; width: 90vw; padding: 14px 18px; display: none; }
     .zone-title { font-size: 11px; font-weight: 700; color: #64748b; margin: 10px 0 6px; }
     .menu-btn {
@@ -62,6 +63,7 @@ export function buildStandaloneHtmlContent(): string {
       font-family: inherit; cursor: pointer;
     }
     .pill-btn:hover { background: rgba(37,99,235,0.1); }
+    .pill-btn.active { background: #2563eb; color: #ffffff; border-color: #1d4ed8; }
     input[type="range"] { width: 100%; margin: 10px 0; accent-color: #2563eb; cursor: pointer; }
   </style>
   <script type="importmap">
@@ -100,6 +102,22 @@ export function buildStandaloneHtmlContent(): string {
       <button class="pill-btn time-preset" data-hour="17.75">เย็น</button>
       <button class="pill-btn time-preset" data-hour="21">กลางคืน</button>
     </div>
+  </aside>
+
+  <aside id="right-sound" class="hud-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span style="font-size:13px;font-weight:700;">เสียงประกอบ</span>
+      <button id="btn-sound-toggle" class="pill-btn active">เปิดอยู่</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <input id="volume-slider" type="range" min="0" max="1" step="0.05" value="0.6" />
+      <span id="volume-display" style="font-size:11px;font-weight:700;width:36px;text-align:right;">60%</span>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+      <button id="btn-ambience" class="pill-btn active">บรรยากาศ</button>
+      <button id="btn-sfx" class="pill-btn active">เอฟเฟกต์</button>
+    </div>
+    <button id="btn-bell" class="pill-btn" style="width:100%;">ฟังเสียงออดโรงเรียน</button>
   </aside>
 
   <div id="info-card" class="hud-card">
@@ -283,9 +301,88 @@ export function buildStandaloneHtmlContent(): string {
     const menuMap = new Map();
     let labelsVisible = true;
 
+    // Web Audio Sound Engine
+    let audioCtx = null, masterGain = null, ambGain = null, sfxGain = null;
+    let soundOn = true, soundVol = 0.6, ambOn = true, sfxOn = true, curHour = 10.5;
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        audioCtx = new AC();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = soundOn ? soundVol : 0;
+        masterGain.connect(audioCtx.destination);
+        ambGain = audioCtx.createGain();
+        ambGain.gain.value = ambOn ? 0.5 : 0;
+        ambGain.connect(masterGain);
+        sfxGain = audioCtx.createGain();
+        sfxGain.gain.value = sfxOn ? 0.85 : 0;
+        sfxGain.connect(masterGain);
+        setInterval(() => {
+          if (!audioCtx || audioCtx.state !== 'running' || !soundOn || !ambOn) return;
+          const isNight = curHour >= 19 || curHour <= 5;
+          const t = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+          osc.type = isNight ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(isNight ? 3900 : 2300 + Math.random() * 800, t);
+          if (!isNight) osc.frequency.exponentialRampToValueAtTime(3200, t + 0.06);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(0.025, t + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+          osc.connect(g); g.connect(ambGain); osc.start(t); osc.stop(t + 0.1);
+        }, 1600);
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    }
+    function syncAudio() {
+      if (!audioCtx) return;
+      masterGain.gain.setTargetAtTime(soundOn ? soundVol : 0, audioCtx.currentTime, 0.04);
+      ambGain.gain.setTargetAtTime(ambOn ? 0.5 : 0, audioCtx.currentTime, 0.04);
+      sfxGain.gain.setTargetAtTime(sfxOn ? 0.85 : 0, audioCtx.currentTime, 0.04);
+    }
+    function playChime(freqs) {
+      const ctx = ensureAudio();
+      if (!ctx || !soundOn || !sfxOn) return;
+      freqs.forEach((f, i) => {
+        const t = ctx.currentTime + i * 0.06;
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine'; o.frequency.setValueAtTime(f, t);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.14, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+        o.connect(g); g.connect(sfxGain); o.start(t); o.stop(t + 0.3);
+      });
+    }
+    window.addEventListener('pointerdown', () => ensureAudio(), { once: true });
+
+    const btnSound = document.getElementById('btn-sound-toggle');
+    const volSlider = document.getElementById('volume-slider');
+    const volDisplay = document.getElementById('volume-display');
+    const btnAmb = document.getElementById('btn-ambience');
+    const btnSfx = document.getElementById('btn-sfx');
+    btnSound.onclick = () => {
+      ensureAudio(); soundOn = !soundOn;
+      btnSound.textContent = soundOn ? 'เปิดอยู่' : 'ปิดเสียง';
+      btnSound.classList.toggle('active', soundOn);
+      volDisplay.textContent = soundOn ? Math.round(soundVol * 100) + '%' : '0%';
+      syncAudio();
+    };
+    volSlider.oninput = (e) => {
+      ensureAudio(); soundVol = parseFloat(e.target.value); soundOn = soundVol > 0;
+      btnSound.textContent = soundOn ? 'เปิดอยู่' : 'ปิดเสียง';
+      btnSound.classList.toggle('active', soundOn);
+      volDisplay.textContent = Math.round(soundVol * 100) + '%';
+      syncAudio();
+    };
+    btnAmb.onclick = () => { ensureAudio(); ambOn = !ambOn; btnAmb.classList.toggle('active', ambOn); syncAudio(); };
+    btnSfx.onclick = () => { ensureAudio(); sfxOn = !sfxOn; btnSfx.classList.toggle('active', sfxOn); syncAudio(); };
+    document.getElementById('btn-bell').onclick = () => { playChime([659.25, 523.25, 587.33, 392.0]); };
+
     function selectLocation(id) {
       const loc = LOCATIONS.find(l => l.id === id);
       if (!loc) return;
+      playChime([523.25, 659.25, 783.99]);
       targetLookAt.set(loc.position[0], loc.position[1] + 2, loc.position[2]);
       targetCamPos.set(loc.position[0] + loc.cameraOffset[0], loc.position[1] + loc.cameraOffset[1], loc.position[2] + loc.cameraOffset[2]);
       isFlying = true;
@@ -320,6 +417,7 @@ export function buildStandaloneHtmlContent(): string {
     });
 
     document.getElementById('btn-overview').onclick = () => {
+      playChime([659.25, 523.25]);
       targetCamPos.set(0, 88, 108);
       targetLookAt.set(0, 0, -4);
       isFlying = true;
@@ -340,6 +438,7 @@ export function buildStandaloneHtmlContent(): string {
     const timeDisplay = document.getElementById('time-display');
     function updateTime(hour) {
       const h = ((hour % 24) + 24) % 24;
+      curHour = h;
       const hh = Math.floor(h).toString().padStart(2, '0');
       const mm = Math.floor((h % 1) * 60).toString().padStart(2, '0');
       timeDisplay.textContent = hh + ':' + mm + ' น.';
